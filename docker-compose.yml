@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # Banco de dados PostgreSQL
+  postgres:
+    image: postgres:15
+    container_name: rag_postgres
+    environment:
+      POSTGRES_DB: rag_database
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - rag_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rag_database"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Aplicação RAG
+  rag_app:
+    build: .
+    container_name: rag_app
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=rag_database
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - DEBUG=False
+      - PORT=5000
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./:/app
+      - rag_uploads:/app/uploads
+    networks:
+      - rag_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    command: >
+      sh -c "
+        python setup_database.py --with-sample-data &&
+        gunicorn --bind 0.0.0.0:5000 --workers 2 --timeout 120 app:app
+      "
+
+  # pgAdmin (opcional - para administração do banco)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: rag_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@rag.local
+      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "8080:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - rag_network
+    depends_on:
+      - postgres
+    restart: unless-stopped
+    profiles:
+      - admin
+
+volumes:
+  postgres_data:
+    driver: local
+  pgadmin_data:
+    driver: local
+  rag_uploads:
+    driver: local
+
+networks:
+  rag_network:
+    driver: bridge
